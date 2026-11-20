@@ -42,6 +42,6 @@ pub use clock::{Clock, FixedClock, ManualClock, SystemClock};
 pub use daemon::{Daemon, DaemonError, DaemonOptions};
 pub use dashboard::{Dashboard, DashboardInfo, DashboardSource};
 pub use error::ApiError;
-pub use options::{AppOptions, FixedVersion, GitProvider, NoGit, ProbeVersions, SystemGit, ToolVersionProbe};
+pub use options::{AppOptions, FixedVersion, GitProvider, IndexSteps, NoGit, ProbeVersions, SystemGit, ToolVersionProbe};
 pub use service::Service;
 pub use status::StatusOut;

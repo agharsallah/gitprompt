@@ -1,7 +1,8 @@
 //! The service facade: one typed async method per route, so the Tauri desktop app calls GitPrompt
 //! directly (no HTTP, no token, no header) and gets exactly what the dashboard gets over HTTP.
 //!
-//! Every read brings the prompt index up to date first (a rules change rebuilds it), and every
+//! Every read brings the prompt index up to date first (a rules change rebuilds it; in a daemon, a
+//! large backlog is indexed in the background instead, see `index.rs`), and every
 //! call re-reads the source specs (cached, reloaded when a user spec file changes) and the
 //! preferences, so edits apply without a restart. Blocking work (SQLite, git, config files) runs
 //! off the async runtime. `Service` is cheap to clone and `Send + Sync`.
@@ -17,6 +18,7 @@ mod export;
 mod find;
 mod glance;
 mod homes;
+mod index;
 mod ingest;
 mod leaks;
 mod names;
@@ -85,6 +87,8 @@ struct Inner {
     specs: SpecCache,
     /// The indexer of the current spec set and private terms (rebuilt when either changes).
     indexer: Mutex<Option<(Arc<SpecSet>, Arc<Indexer>)>>,
+    /// Woken when a read leaves a backlog to the background indexer ([`Service::keep_index`]).
+    index_wake: tokio::sync::Notify,
     preferences: PreferenceFile,
     bus: Bus,
     /// Cancelled when the HTTP server shuts down: open live-update streams end.
@@ -122,11 +126,12 @@ impl Inner {
         indexer
     }
 
-    /// The current specs and their indexer, with the prompt index brought up to date.
+    /// The current specs and their indexer, with the prompt index brought up to date (in a
+    /// daemon, a large backlog is left to the background indexer: see `index.rs`).
     fn indexed(&self) -> ApiResult<(Arc<SpecSet>, Arc<Indexer>)> {
         let set = self.spec_set();
         let indexer = self.indexer(&set);
-        indexer.ensure(&self.store)?;
+        self.update_index(&indexer, false)?;
         Ok((set, indexer))
     }
 
@@ -148,6 +153,7 @@ impl Service {
             specs: SpecCache::new(settings.clone()),
             preferences: PreferenceFile::new(&settings.home, settings.env.clone()),
             indexer: Mutex::new(None),
+            index_wake: tokio::sync::Notify::new(),
             closing: CancellationToken::new(),
             started_at: options.clock.now(),
             health: Arc::default(),
@@ -220,18 +226,6 @@ impl Service {
                 tracing::debug!(error = %e, "could not warm a tool version");
             }
         }
-    }
-
-    /// Bring the prompt index up to date (start-up does this before the first page).
-    /// Unlike the update before each read, this always runs the update transaction once
-    /// (`Indexer::catch_up`), which moves the telemetry watermark to the newest event.
-    pub async fn ensure_index(&self) -> ApiResult<()> {
-        self.run(|inner| {
-            let set = inner.spec_set();
-            inner.indexer(&set).catch_up(&inner.store)?;
-            Ok(())
-        })
-        .await
     }
 
     /// Version, uptime, database size and counts, index state, dashboard source and spool

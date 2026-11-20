@@ -21,7 +21,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use common::harness;
-use gitprompt_server::{Daemon, DaemonError, DaemonOptions, ManualClock};
+use gitprompt_server::{Daemon, DaemonError, DaemonOptions, IndexSteps, ManualClock, Service};
 use gitprompt_store::Store;
 use jiff::{SignedDuration, Timestamp};
 use pretty_assertions::assert_eq;
@@ -163,6 +163,59 @@ async fn retention_repeats_on_its_interval() {
         remaining = service.data().await.expect("data").events.len();
     }
     assert_eq!(remaining, 0, "a later pass removed the expired event");
+    daemon.shutdown().await.expect("shutdown");
+}
+
+/// `n` prompts stored straight into the database, never indexed.
+fn unindexed_prompts(h: &common::Harness, n: usize) {
+    std::fs::create_dir_all(&h.settings.home).expect("mkdir");
+    let store = Store::open(&h.settings.db_path()).expect("store");
+    for i in 0..n {
+        let fields = json!({"prompt": format!("Fix {i}"), "prompt_id": format!("p{i}"), "session_id": "s1"});
+        let fields = fields.as_object().cloned().expect("object");
+        store.add_prompt("claude-code", &fields, &serde_json::Map::new(), &json!({})).expect("stored");
+    }
+}
+
+/// A daemon whose reads index nothing themselves and whose background indexer does 2 per step.
+fn indexing_in_steps() -> DaemonOptions {
+    DaemonOptions { index_steps: IndexSteps { inline: 0, step: 2 }, ..on_any_port() }
+}
+
+/// Wait for the background indexer to index every prompt, by its reload notices (subscribed before
+/// each look, so the last notice cannot be missed).
+async fn indexed_in_the_background(service: &Service) {
+    let mut notices = service.bus().subscribe();
+    loop {
+        let index = service.status().await.expect("status").index;
+        if !index.stale && index.unindexed == 0 {
+            return;
+        }
+        notices.next().await.expect("the bus is open");
+    }
+}
+
+#[tokio::test]
+async fn a_large_index_backlog_is_built_in_the_background_once_started() {
+    let h = harness();
+    unindexed_prompts(&h, 5);
+    let daemon = Daemon::start(h.settings.clone(), h.options.clone(), indexing_in_steps()).await.expect("start");
+    let service = daemon.service();
+    indexed_in_the_background(&service).await;
+    assert_eq!(service.status().await.expect("status").prompts, 5);
+    let answer = http_get(daemon.local_addr(), "/api/prompts").await.expect("connect");
+    assert!(answer.contains(r#""prompt":"Fix 0""#) && answer.contains(r#""prompt":"Fix 4""#), "{answer}");
+    daemon.shutdown().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn a_read_that_finds_a_large_backlog_wakes_the_background_indexer() {
+    let h = harness();
+    let daemon = Daemon::start(h.settings.clone(), h.options.clone(), indexing_in_steps()).await.expect("start");
+    unindexed_prompts(&h, 3);
+    let answer = http_get(daemon.local_addr(), "/api/prompts").await.expect("connect");
+    assert!(answer.starts_with("HTTP/1.1 200"), "the read answers without indexing: {answer}");
+    indexed_in_the_background(&daemon.service()).await;
     daemon.shutdown().await.expect("shutdown");
 }
 

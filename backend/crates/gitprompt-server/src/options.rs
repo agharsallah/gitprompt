@@ -132,6 +132,24 @@ impl GitProvider for NoGit {
     }
 }
 
+/// How a daemon keeps the prompt index up to date when much is left to index (a rules change, a
+/// long downtime): a read indexes at most `inline` prompts itself and leaves a larger backlog to
+/// the daemon's background indexer, which indexes `step` prompts per transaction (ingest and reads
+/// go on between two steps, and a restart keeps the steps done).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IndexSteps {
+    pub inline: usize,
+    pub step: usize,
+}
+
+impl Default for IndexSteps {
+    /// 100 prompts inline (what live capture leaves between two reads), 8 per step: a step holds
+    /// the writer briefly, so a capture waiting for it stays within the hook forwarder's 2 s.
+    fn default() -> Self {
+        IndexSteps { inline: 100, step: 8 }
+    }
+}
+
 #[derive(Clone)]
 pub struct AppOptions {
     pub clock: Arc<dyn Clock>,
@@ -155,6 +173,10 @@ pub struct AppOptions {
     /// The zone of local times the daemon schedules by (the weekly recap's day and hour).
     /// Default: the machine's ([`MachineZone`]); tests pin one.
     pub zone: Arc<dyn Zone>,
+    /// `None` (default): every read indexes all it needs first (one-shot callers: the CLI, tests,
+    /// benchmarks). `Some`: reads index a small backlog only and a background task the rest
+    /// ([`crate::Service::keep_index`]); `crate::Daemon::start` sets it from its options.
+    pub index_steps: Option<IndexSteps>,
 }
 
 impl std::fmt::Debug for AppOptions {
@@ -168,7 +190,7 @@ impl std::fmt::Debug for AppOptions {
 
 impl Default for AppOptions {
     /// System clock, [`ProbeVersions`], [`SystemGit`] (2 s cache), no dashboard, backlog 100,
-    /// `APPLIES_AT_START`, curl hooks (no forwarder), the machine's zone.
+    /// `APPLIES_AT_START`, curl hooks (no forwarder), the machine's zone, indexing on read.
     fn default() -> Self {
         AppOptions {
             clock: Arc::new(SystemClock),
@@ -179,6 +201,7 @@ impl Default for AppOptions {
             applies_at_start: APPLIES_AT_START.iter().map(|k| (*k).to_owned()).collect(),
             forwarder: None,
             zone: Arc::new(MachineZone),
+            index_steps: None,
         }
     }
 }

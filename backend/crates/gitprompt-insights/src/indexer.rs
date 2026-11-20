@@ -5,6 +5,8 @@
 //! * [`Indexer::ensure`]: before every read. Rebuild if the rules version changed, else index new
 //!   prompts and the turns ingest marked as changed (a Stop or a model call changes a prompt), and
 //!   the telemetry metrics and slash commands that arrived since the last read.
+//! * [`Indexer::ensure_within`] and [`Indexer::step`]: the same, with a large backlog (a rules
+//!   change, a long downtime) left to steps a background task runs ([`update`]).
 //! * [`Indexer::reindex`]: after an edit of some prompts (hiding a secret).
 //! * [`Indexer::rebuild`]: everything, e.g. after a remap, a compaction or `gitprompt reindex`.
 //!
@@ -33,6 +35,10 @@ use crate::leaks;
 use crate::origin;
 use crate::text::{text_of, truthy, words};
 use crate::zone::{MachineZone, Zone, local_time};
+
+mod update;
+
+pub use update::Progress;
 
 /// Prompts derived per batch during a (re)index.
 pub const BATCH: usize = 500;
@@ -337,58 +343,19 @@ impl Indexer {
     /// counted twice), stamped with this version, in one transaction. Returns the prompts indexed.
     pub fn rebuild(&self, store: &Store) -> Result<usize> {
         store.transaction(|store| {
-            let index = store.index();
-            index.drop_all()?;
-            index.create()?;
-            index.set_version(&self.version)?;
+            self.reset(store)?;
             Self::index_telemetry(store)?;
             self.reindex_in(store, store.prompt_ids()?)
         })
     }
 
-    /// Bring the index up to date; cheap when nothing changed, so it runs before every read. A
-    /// different stored version rebuilds; otherwise new telemetry is indexed, then the unindexed
-    /// prompts and the prompts of marked turns are reindexed. Returns the prompts (re)indexed.
-    ///
-    /// Every dashboard read calls this, so it looks first, on a read connection, and takes the
-    /// writer only when there is work: the writer would queue each read behind ingest and behind
-    /// the other reads.
-    pub fn ensure(&self, store: &Store) -> Result<usize> {
-        self.update(store, false)
-    }
-
-    /// [`Self::ensure`] without looking first: always runs the update transaction, which also moves
-    /// the telemetry watermark past every stored event (start-up does this once, so the look before
-    /// each read starts from the newest event even on an index written by an older version).
-    pub fn catch_up(&self, store: &Store) -> Result<usize> {
-        self.update(store, true)
-    }
-
-    fn update(&self, store: &Store, always: bool) -> Result<usize> {
-        if store.index().version()?.as_deref() != Some(self.version.as_str()) {
-            tracing::info!(version = %self.version, "rules changed: rebuilding the prompt index");
-            return self.rebuild(store);
-        }
-        if !always && !Self::has_work(store)? {
-            return Ok(0);
-        }
-        store.transaction(|store| {
-            Self::index_telemetry(store)?;
-            let index = store.index();
-            let mut ids = index.unindexed()?;
-            ids.extend(store.prompts_of_turns(&index.take_marked()?)?);
-            self.reindex_in(store, ids)
-        })
-    }
-
-    /// Whether [`Self::ensure`] has anything to do once the rules match: new prompts, turns marked
-    /// changed, or telemetry not read yet. Captures mark their turns in the transaction that stores
-    /// them, so a read started after a capture committed sees its work.
-    fn has_work(store: &Store) -> Result<bool> {
+    /// An empty index stamped with this version, inside a transaction the caller holds: every
+    /// prompt is then unindexed, and the telemetry watermark is back at the first event.
+    fn reset(&self, store: &Store) -> Result<()> {
         let index = store.index();
-        Ok(index.marked_count()? > 0
-            || !index.unindexed()?.is_empty()
-            || store.has_events_after(index.telemetry_after()?, METRIC_PREFIX, &[COMMAND_EVENT])?)
+        index.drop_all()?;
+        index.create()?;
+        index.set_version(&self.version)
     }
 
     /// [`Self::reindex`] inside a transaction the caller holds.

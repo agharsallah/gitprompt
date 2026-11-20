@@ -2,8 +2,10 @@
 //! directory, enforced by an OS lock on `settings.lock_file()` (released when the process dies,
 //! so a stale file left by a crash never blocks a start).
 //!
-//! [`Daemon::start`] returns once it answers: lock taken, index ensured, first retention pass done,
-//! the spool's drain lock held, listener accepting. Then, in the background, the hook payloads
+//! [`Daemon::start`] returns once it answers: lock taken, index ensured (a large backlog, such as
+//! the whole index after a rules change, is left to the background indexer: the dashboard answers
+//! at once and fills in as it goes; [`Service::keep_index`]), first retention pass done, the
+//! spool's drain lock held, listener accepting. Then, in the background, the hook payloads
 //! spooled while it was down are drained (a backlog of thousands takes seconds; the dashboard
 //! shows what is already stored meanwhile; a `gitprompt spool drain` waits for it;
 //! [`Daemon::spool_drained`]), and retention repeats every [`DaemonOptions::retention_every`],
@@ -30,7 +32,7 @@ use crate::app::App;
 use crate::error::{ApiError, ApiResult};
 use crate::health::{Limits, Monitor, ProcessSampler, SAMPLE_EVERY};
 use crate::notify::{self, Notifier};
-use crate::options::AppOptions;
+use crate::options::{AppOptions, IndexSteps};
 use crate::recap;
 use crate::service::Service;
 
@@ -48,6 +50,9 @@ pub struct DaemonOptions {
     /// The longest wait of the weekly recap before it reads the clock again. Default
     /// [`crate::recap::CHECK_EVERY`] (15 min); tests on a moving clock set a short one.
     pub recap_every: Duration,
+    /// How much of the index a read does itself, and the background indexer's step
+    /// ([`AppOptions::index_steps`], which the daemon sets from this).
+    pub index_steps: IndexSteps,
 }
 
 impl Default for DaemonOptions {
@@ -58,6 +63,7 @@ impl Default for DaemonOptions {
             health_every: SAMPLE_EVERY,
             health_limits: Limits::default(),
             recap_every: recap::CHECK_EVERY,
+            index_steps: IndexSteps::default(),
         }
     }
 }
@@ -99,6 +105,7 @@ impl Daemon {
         })
         .await?;
         let addr = options.addr.unwrap_or_else(|| SocketAddr::from((Ipv4Addr::LOCALHOST, settings.port)));
+        let app = AppOptions { index_steps: Some(options.index_steps), ..app };
         let app = blocking("start", move || App::new(settings, app).map_err(DaemonError::from)).await?;
         let service = app.service();
         prepare(&service).await?;
@@ -173,12 +180,18 @@ struct Drain {
     drained: CancellationToken,
 }
 
-/// The work after the listener is up, until `stop`: deliver the hook spool, start the notifier
+/// The work after the listener is up, until `stop`: the background indexer, and meanwhile
+/// [`captures`].
+async fn background(service: Service, options: DaemonOptions, stop: CancellationToken, drain: Drain) {
+    tokio::join!(service.keep_index(stop.clone()), captures(service.clone(), options, stop, drain));
+}
+
+/// Deliver the hook spool, start the notifier
 /// (so what the spool held is never notified, and it listens before `drained` is cancelled), send
 /// a weekly recap missed while the daemon was down (before `drained` too, so it counts what the
 /// spool held), then retention and health samples on their schedules, notifications after each
 /// capture and the next recap. The health rules' clock starts after the drain, busy by nature.
-async fn background(service: Service, options: DaemonOptions, stop: CancellationToken, drain: Drain) {
+async fn captures(service: Service, options: DaemonOptions, stop: CancellationToken, drain: Drain) {
     if let Some(spool) = drain.spool {
         drain_spool(&service, spool, &stop).await;
     }

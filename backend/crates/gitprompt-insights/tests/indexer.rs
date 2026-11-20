@@ -30,7 +30,7 @@ use gitprompt_core::Error;
 use gitprompt_core::spec::{Pattern, Spec, ToolKind};
 use gitprompt_insights::Specs;
 use gitprompt_insights::derivations::{Derived, derive};
-use gitprompt_insights::indexer::{CODE_VERSION, Indexer, entry, prompt_facts, rules_version, slash, terms_version, text_hash};
+use gitprompt_insights::indexer::{CODE_VERSION, Indexer, Progress, entry, prompt_facts, rules_version, slash, terms_version, text_hash};
 use gitprompt_insights::zone::MachineZone;
 use gitprompt_store::filter::PromptFilter;
 use gitprompt_store::index::{ModelUsage, ToolCalls, UsageTotals, WorkUsage};
@@ -583,4 +583,81 @@ fn telemetry_stored_under_a_reused_event_id_is_still_read() {
     index.ensure(&store).unwrap();
     let telemetry = store.telemetry(&PromptFilter::default()).unwrap();
     assert_eq!(telemetry.metrics.get("claude_code.lines_of_code.count[added]"), Some(&2.0));
+}
+
+// --- a large backlog, in steps ------------------------------------------------------------------------
+
+fn indexed_rows(store: &Store, ids: &[i64]) -> Vec<Option<gitprompt_store::index::IndexRow>> {
+    ids.iter().map(|id| store.index().row(*id).expect("read")).collect()
+}
+
+fn three_prompts(store: &Store) -> Vec<i64> {
+    ["p1", "p2", "p3"].iter().map(|pid| add_prompt(store, &format!("Fix {pid}"), pid, Some("s1"))).collect()
+}
+
+#[test]
+fn a_backlog_within_the_limit_is_indexed_at_once() {
+    let store = Store::open_in_memory().unwrap();
+    three_prompts(&store);
+    assert_eq!(indexer().ensure_within(&store, 3).unwrap(), Progress { indexed: 3, left: 0 });
+    assert_eq!(indexer().ensure_within(&store, 0).unwrap(), Progress::default(), "nothing left");
+}
+
+#[test]
+fn a_larger_backlog_is_left_to_steps_oldest_first() {
+    let store = Store::open_in_memory().unwrap();
+    let ids = three_prompts(&store);
+    let index = indexer();
+    assert_eq!(index.ensure_within(&store, 2).unwrap(), Progress { indexed: 0, left: 3 });
+    assert_eq!(indexed_rows(&store, &ids), [None, None, None], "the read indexed nothing");
+    assert_eq!(index.backlog(&store).unwrap(), 3);
+    assert_eq!(index.step(&store, 2).unwrap(), Progress { indexed: 2, left: 1 });
+    assert_eq!(indexed_rows(&store, &ids).iter().map(Option::is_some).collect::<Vec<_>>(), [true, true, false]);
+    assert_eq!(index.step(&store, 2).unwrap(), Progress { indexed: 1, left: 0 });
+    assert_eq!((index.step(&store, 2).unwrap(), index.ensure(&store).unwrap()), (Progress::default(), 0));
+}
+
+#[test]
+fn a_rules_change_empties_the_index_once_and_steps_go_on_after_a_restart() {
+    let store = Store::open_in_memory().unwrap();
+    let ids = three_prompts(&store);
+    indexer().ensure(&store).unwrap();
+    let changed = || Indexer::with(specs(), Arc::new(utc()), "changed");
+    assert_eq!(changed().backlog(&store).unwrap(), 3, "every prompt, after a rules change");
+    assert_eq!(changed().ensure_within(&store, 2).unwrap(), Progress { indexed: 0, left: 3 });
+    assert_eq!(store.index().version().unwrap().as_deref(), Some(changed().version()));
+    assert_eq!(indexed_rows(&store, &ids), [None, None, None], "emptied for the steps");
+    assert_eq!(changed().step(&store, 1).unwrap(), Progress { indexed: 1, left: 2 });
+    // Another indexer with the same rules (a restart) neither empties it again nor redoes the step.
+    assert_eq!(changed().ensure_within(&store, 0).unwrap(), Progress { indexed: 0, left: 2 });
+    assert_eq!(changed().step(&store, 5).unwrap(), Progress { indexed: 2, left: 0 });
+}
+
+#[test]
+fn a_marked_turn_above_the_step_waits_for_its_own_step() {
+    let store = Store::open_in_memory().unwrap();
+    let ids = three_prompts(&store);
+    let index = indexer();
+    assert_eq!(index.step(&store, 1).unwrap(), Progress { indexed: 1, left: 2 });
+    add_event(&store, "claude-code", "Stop", "p1", json!({}));
+    add_event(&store, "claude-code", "Stop", "p3", json!({}));
+    let step = index.step(&store, 1).unwrap();
+    assert_eq!(step, Progress { indexed: 2, left: 1 }, "p2, and p1 again for its new event; not p3, above the step");
+    assert_eq!(row(&store, ids[0]).ended_by.as_deref(), Some("Stop"));
+    assert_eq!(store.index().row(ids[2]).unwrap(), None, "p3 waits for its own step");
+    index.step(&store, 1).unwrap();
+    assert_eq!(row(&store, ids[2]).ended_by.as_deref(), Some("Stop"), "indexed by its step, with the event");
+}
+
+#[test]
+fn an_index_built_in_steps_is_the_one_a_rebuild_makes() {
+    let store = Store::open_in_memory().unwrap();
+    let ids = three_prompts(&store);
+    add_event(&store, "claude-code", "Stop", "p2", json!({"last_assistant_message": "Done."}));
+    add_event(&store, "claude-code-otel", "api_request", "p3", json!({"model": "opus", "cost_usd": 1.5}));
+    let index = indexer();
+    while index.step(&store, 1).unwrap().left > 0 {}
+    let stepped = indexed_rows(&store, &ids);
+    index.rebuild(&store).unwrap();
+    assert_eq!(stepped, indexed_rows(&store, &ids));
 }
