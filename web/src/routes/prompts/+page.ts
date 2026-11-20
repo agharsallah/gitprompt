@@ -26,8 +26,9 @@ import type { PageLoad } from './$types';
 // Origins: the URL's `origin` values when it has some, else the remembered choice (default: what
 // you typed and slash commands). The daemon itself shows every origin when none is sent.
 //
-// Range: `?range=`, all time without it, so a link to a session, a tag or a project finds every
-// prompt. A filter's own `since` (a day picked on the Overview) narrows it.
+// Range: `?range=`, all time without it. The root layout adds the range you picked to a link that
+// names none, except one that opens a prompt or a session, which finds it whenever it was sent
+// (lib/settings/views.ts). A filter's own `since` (a day picked on the Overview) narrows it.
 //
 // With words (`q`), the same filters also go to /api/search, whose hits carry the matching words in
 // context: the page shows those in place of the plain rows (the old Search page, folded in).

@@ -19,7 +19,8 @@ import {
 	VIEW_PAGES,
 	VIEWS,
 	viewQuery,
-	viewSearch
+	viewSearch,
+	withKeptRange
 } from '#lib/settings/views.ts';
 import { memoryStorage } from '#lib/testing/storage.ts';
 
@@ -139,6 +140,44 @@ describe('opening GitPrompt', () => {
 		expect(startView('/settings', '', s)).toBeNull();
 		expect(startView('/sessions/[id]', '', s)).toBeNull();
 		expect(startView(null, '', s)).toBeNull();
+	});
+});
+
+describe('the range you picked stays as you move around', () => {
+	it('a page opened without a range gets the kept one, its own query kept after it', () => {
+		const s = memoryStorage();
+		keepView('/', '?range=24h', s);
+		expect(withKeptRange('/sessions', '', s)).toBe('?range=24h');
+		expect(withKeptRange('/prompts', '?model=m&origin=typed', s)).toBe(
+			'?range=24h&model=m&origin=typed'
+		);
+		expect(withKeptRange('/projects', '?sort=recent', s)).toBe('?range=24h&sort=recent');
+	});
+
+	it('a link that names a range shows it, and becomes the kept one once open', () => {
+		const s = memoryStorage();
+		keepView('/', '?range=24h', s);
+		expect(withKeptRange('/prompts', '?range=all&tag=x', s)).toBeNull();
+		keepView('/prompts', '?range=all&tag=x', s);
+		expect(withKeptRange('/', '', s)).toBe('?range=all');
+	});
+
+	it('a link to one prompt or one session keeps its own range, so it finds it', () => {
+		const s = memoryStorage();
+		keepView('/', '?range=24h', s);
+		expect(withKeptRange('/prompts', '?id=3', s)).toBeNull();
+		expect(withKeptRange('/prompts', '?session=s1', s)).toBeNull();
+	});
+
+	it('nothing changes without a kept range, on a page with no range, or when off', () => {
+		const s = memoryStorage();
+		expect(withKeptRange('/', '', s)).toBeNull();
+		keepView('/', '?range=30d', s);
+		expect(withKeptRange('/settings', '', s)).toBeNull();
+		expect(withKeptRange('/sessions/[id]', '', s)).toBeNull();
+		expect(withKeptRange(null, '', s)).toBeNull();
+		setRemembering(false, s);
+		expect(withKeptRange('/', '', s)).toBeNull();
 	});
 });
 

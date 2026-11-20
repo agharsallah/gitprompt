@@ -1,6 +1,6 @@
 /**
  * The time range and each filtering page's filters, kept in this browser so the sidebar can take
- * you back to them. Four rules, nothing else:
+ * you back to them. Five rules, nothing else:
  *
  * 1. The URL is the state. A page's load reads its URL and nothing else, so a link preloaded on
  *    hover, a reload or a shared link all show what the URL says.
@@ -10,7 +10,10 @@
  * 3. The sidebar links to each page with the range and its filters (`viewSearch`): hovering a
  *    link shows where it goes.
  * 4. Opening GitPrompt (a new tab, the desktop app) at a page with no query shows its view
- *    (`startView`). Every other link, such as an Overview square, shows exactly what it says.
+ *    (`startView`).
+ * 5. The range you picked stays as you move around: a page opened without `?range=` (a link, the
+ *    back button) gets the kept one added to its URL (`withKeptRange`). A link that names a range,
+ *    or opens one prompt or one session (a range could hide it), shows exactly what it says.
  *
  * Kept: the query without what belongs to one visit (the selected prompt, how many rows are
  * loaded) and without empty values. localStorage can be missing or blocked (private windows):
@@ -160,6 +163,25 @@ export function startView(
 ): string | null {
 	if (!isViewPage(route) || new URLSearchParams(search).size) return null;
 	return viewSearch(route, storage) || null;
+}
+
+/** Parameters that open one prompt or one session: a link with one keeps its own range. */
+const ONE_ITEM = ['id', 'session'];
+
+/**
+ * Where to go instead when a page that has a range is opened without one: the same query with the
+ * kept range first, so the range you picked stays as you move around. Null (stay) when the URL
+ * names a range, opens one prompt or session, the page has no range, or no range is kept.
+ */
+export function withKeptRange(
+	route: string | null,
+	search: string,
+	storage = browserStorage()
+): string | null {
+	const params = new URLSearchParams(search);
+	if (!isViewPage(route) || params.has('range') || ONE_ITEM.some((k) => params.has(k))) return null;
+	const range = savedRange(storage);
+	return range ? `?${new URLSearchParams([['range', range], ...params])}` : null;
 }
 
 /** The Overview tab you used last, as kept (`''` when none); the caller checks it is a tab. */
