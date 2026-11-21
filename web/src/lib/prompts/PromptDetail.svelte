@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { page } from '$app/state';
 	import { api } from '#lib/api/client.ts';
 	import type { Annotation, Leaks, PromptDetail, Source } from '#lib/api/types.ts';
 	import type { Outcome } from '#lib/insights/outcome.ts';
@@ -81,6 +82,15 @@
 
 	type TabId = ReaderTab;
 	let tab = $state<TabId>('activity');
+
+	// A link to one finding (`?leak=`, from the Overview) opens its banner at where the value is;
+	// "Show the whole event" there opens the Events tab on that event.
+	const focusLeak = $derived(page.url.searchParams.get('leak') ?? undefined);
+	let focusEvent = $state<number>();
+	function openEvent(id: number) {
+		focusEvent = id;
+		tab = 'events';
+	}
 	const tabs = $derived([
 		{ id: 'activity' as const, label: 'Activity', count: count(s.tool_calls) },
 		{ id: 'usage' as const, label: 'Usage' },
@@ -97,7 +107,15 @@
 
 	<YourPrompt {prompt} headingId="prompt-{prompt.id}-title" />
 
-	<TurnLeaks {leaks} prompt={prompt.id} query={leakQuery} onchanged={onchange} />
+	<TurnLeaks
+		{leaks}
+		prompt={prompt.id}
+		query={leakQuery}
+		onchanged={onchange}
+		turn={prompt}
+		focus={focusLeak}
+		onopenevent={openEvent}
+	/>
 	{#if task.error}<Callout tone="danger" live>{task.error}</Callout>{/if}
 
 	<TurnOverview {prompt} {view} {noTokens} />
@@ -141,7 +159,12 @@
 			{:else if id === 'versions'}
 				<VersionsPanel id={prompt.id} />
 			{:else if id === 'events'}
-				<EventList events={prompt.events} start={prompt.received_at} kinds={s.tool_kind_of} />
+				<EventList
+					events={prompt.events}
+					start={prompt.received_at}
+					kinds={s.tool_kind_of}
+					focus={focusEvent}
+				/>
 			{:else}
 				<RawPanel {prompt} />
 			{/if}

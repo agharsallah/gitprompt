@@ -46,6 +46,16 @@ describe('the banner of a possible leak', () => {
 		expect(out).toContain(words);
 	});
 
+	it('offers to show where the value is when it has the turn, open at once when a link named it', () => {
+		const turn = { prompt: 'x', events: [] };
+		const closed = text(render(SecretWarning, { props: { leak: key, turn } }).body);
+		expect(closed).toContain('>Show where</');
+		expect(closed).not.toContain('Looking for it');
+		const focused = text(render(SecretWarning, { props: { leak: key, turn, focused: true } }).body);
+		expect(focused).toContain('>Show less</');
+		expect(focused).toContain('Looking for it…');
+	});
+
 	it('becomes one quiet line once hidden, without actions', () => {
 		const leak = leakOut({ decided: 'hidden', decided_at: '2026-11-16T09:00:00Z' });
 		const out = text(render(SecretWarning, { props: { leak, now: NOW } }).body);

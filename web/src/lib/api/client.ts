@@ -9,6 +9,7 @@ import type {
 	FindResults,
 	LeakDecision,
 	LeakSaved,
+	LeakSpot,
 	Leaks,
 	Lineage,
 	ProjectCommits,
@@ -126,6 +127,9 @@ export const api = {
 	leaks: (query: StatsQuery = {}, fetcher?: Fetch) =>
 		get<Leaks>(`/api/leaks?${queryParams(query)}`, fetcher),
 	/** Decide about one finding: `hidden` rewrites the stored text (no undo), `null` opens it again. */
+	/** Where a finding's value is in its turn (its event, string and range; never the value). */
+	leakSpot: (id: string, fetcher?: Fetch) =>
+		get<LeakSpot>(`/api/leaks/${encodeURIComponent(id)}/spot`, fetcher),
 	setLeak: (id: string, state: LeakDecision | null) =>
 		write<LeakSaved>(`/api/leaks/${encodeURIComponent(id)}`, 'PUT', { state }),
 

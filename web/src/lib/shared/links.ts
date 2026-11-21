@@ -60,8 +60,9 @@ export function pageHref(
 	return `${resolve(route)}${queryString(query)}${hashOf(anchor)}`;
 }
 
-/** The Prompts page with this prompt selected. */
-export const promptHref = (id: number) => pageHref('/prompts', { query: { id } });
+/** The Prompts page with this prompt selected; `leak`: open at that possible leak (a finding id). */
+export const promptHref = (id: number, { leak }: { leak?: string } = {}) =>
+	pageHref('/prompts', { query: { id, leak } });
 
 /** The Prompts page listing what one filter keeps (`repo`, `session`, `tag`, `source`...). */
 export const promptListHref = (query: Query = {}) => pageHref('/prompts', { query });

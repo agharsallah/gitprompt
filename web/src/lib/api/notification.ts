@@ -4,6 +4,7 @@
  * (`gitprompt-insights/src/notify`); the dashboard only shows it.
  */
 import type { AttentionTarget, Notification, NotificationKind, RangeId } from '#lib/api/types.ts';
+import { isRecord } from '#lib/shared/json.ts';
 
 const KINDS: readonly NotificationKind[] = [
 	'long_turn',
@@ -11,9 +12,6 @@ const KINDS: readonly NotificationKind[] = [
 	'quiet_connector',
 	'weekly_recap'
 ];
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-	typeof value === 'object' && value !== null;
 
 const isKind = (value: unknown): value is NotificationKind => KINDS.some((kind) => kind === value);
 

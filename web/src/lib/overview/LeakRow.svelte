@@ -7,7 +7,7 @@
 
 	/**
 	 * One finding on the Overview: its value masked, where it sits, a link to its turn in the
-	 * reader, and its actions (Hide and Not sensitive; Undo once dismissed).
+	 * reader (opened at where the value is), and its actions (Hide and Not sensitive; Undo once dismissed).
 	 */
 	let {
 		leak,
@@ -22,7 +22,9 @@
 		<code>{leak.masked}</code>
 		<span class="where">
 			{dismissed ? `${leak.kind}, ` : ''}{placeText(leak.place)} ·
-			<a href={promptHref(leak.prompt)} title="Prompt">Open the turn</a>
+			<a href={promptHref(leak.prompt, { leak: leak.id })} title="The turn, at where the value is"
+				>Open the turn</a
+			>
 		</span>
 	</p>
 	<LeakActions id={leak.id} {query} {dismissed} {onchanged} />

@@ -58,10 +58,10 @@ export const OLD_KEYS = [
 ];
 
 /**
- * Parameters of one visit, not of the view: the selected prompt, how many rows are loaded, the
- * Overview's tab (kept on its own: `keepOverviewTab`).
+ * Parameters of one visit, not of the view: the selected prompt (and the possible leak it was
+ * opened at), how many rows are loaded, the Overview's tab (kept on its own: `keepOverviewTab`).
  */
-const TRANSIENT = new Set(['id', 'limit', 'tab', MOVED_PARAM]);
+const TRANSIENT = new Set(['id', 'leak', 'limit', 'tab', MOVED_PARAM]);
 
 export const isViewPage = (route: string | null | undefined): route is ViewPage =>
 	!!route && Object.hasOwn(VIEWS, route);

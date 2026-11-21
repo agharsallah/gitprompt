@@ -154,3 +154,65 @@ async fn a_decision_tells_whoever_shows_the_open_findings() {
     assert_eq!(decide(&api, &id, json!("not_sensitive")).await.status, 200);
     assert!(notices.try_next().is_some(), "a reload notice after the decision");
 }
+
+// --- where a finding is in its turn -------------------------------------------------------------------
+
+async fn tool_event(api: &Api, tool: &str, input: Value, response: Value) {
+    let payload = json!({"hook_event_name": "PostToolUse", "prompt_id": "p1", "session_id": "s", "tool_name": tool, "tool_input": input, "tool_response": response});
+    api.ingest("claude-code", payload).await;
+}
+
+/// The spot of the only open finding of `kind`, and the turn's detail.
+async fn spot_of(api: &Api, kind: &str) -> (Value, Value) {
+    let board = api.json("/api/leaks").await;
+    let leak = board["open"].as_array().unwrap().iter().find(|l| l["kind"] == kind).expect("a finding of that kind").clone();
+    let spot = api.json(&format!("/api/leaks/{}/spot", leak["id"].as_str().unwrap())).await;
+    (spot, api.json(&format!("/api/prompts/{}", leak["prompt"])).await)
+}
+
+/// The text the spot points at, cut as JavaScript would (UTF-16 indexes), from the event the
+/// reader already has.
+fn pointed(detail: &Value, spot: &Value) -> String {
+    let event = detail["events"].as_array().unwrap().iter().find(|e| e["id"] == spot["event"]).expect("the spot's event");
+    let text: Vec<u16> = event["raw"].pointer(spot["pointer"].as_str().unwrap()).unwrap().as_str().unwrap().encode_utf16().collect();
+    let at = |key: &str| usize::try_from(spot[key].as_u64().unwrap()).unwrap();
+    let (start, end) = (at("start"), at("end"));
+    String::from_utf16(&text[start..end]).unwrap()
+}
+
+#[tokio::test]
+async fn a_finding_in_a_tool_output_points_at_its_event_string_and_range() {
+    let api = api();
+    prompt(&api, "p1", "check the config").await;
+    tool_event(&api, "Bash", json!({"command": "cat config"}), json!({"stdout": format!("naïve 🚀 line\nOPENAI={}\n", key())})).await;
+    let (spot, detail) = spot_of(&api, "OpenAI API key").await;
+    assert_eq!((spot["place"].as_str(), spot["tool"].as_str()), (Some("tool_output"), Some("Bash")));
+    assert_eq!(spot["pointer"], "/tool_response/stdout");
+    assert_eq!(pointed(&detail, &spot), key(), "UTF-16 offsets, past an accent and an emoji");
+    assert!(!spot.to_string().contains("q8Zt2Lw9XkP4vR7mN3cB"), "never the clear value");
+}
+
+#[tokio::test]
+async fn a_sensitive_file_points_at_the_path_the_tool_was_given() {
+    let api = api();
+    prompt(&api, "p1", "read the env").await;
+    tool_event(&api, "Read", json!({"file_path": "/work/app/.env"}), json!({"file": {"content": "DEBUG=1"}})).await;
+    let board = api.json("/api/leaks").await;
+    let kind = board["open"][0]["kind"].as_str().expect("a sensitive file finding").to_owned();
+    let (spot, detail) = spot_of(&api, &kind).await;
+    assert_eq!((spot["place"].as_str(), spot["pointer"].as_str()), (Some("tool_input"), Some("/tool_input/file_path")));
+    assert_eq!(pointed(&detail, &spot), ".env");
+}
+
+#[tokio::test]
+async fn a_finding_in_the_prompt_points_into_its_text() {
+    let api = api();
+    prompt(&api, "p1", &format!("use {} please", key())).await;
+    let (spot, _) = spot_of(&api, "OpenAI API key").await;
+    assert_eq!(spot, json!({"place": "prompt", "pointer": "", "start": 4, "end": 4 + key().len()}));
+}
+
+#[tokio::test]
+async fn an_unknown_finding_has_no_spot() {
+    assert_eq!(api().get("/api/leaks/nope/spot").send().await.status, 404);
+}

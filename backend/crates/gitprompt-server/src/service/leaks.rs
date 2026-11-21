@@ -1,13 +1,15 @@
-//! Possible leaks: the board of a range (`GET /api/leaks`), and what you decide about one finding
+//! Possible leaks: the board of a range (`GET /api/leaks`), where one finding's value sits in its
+//! turn (`GET /api/leaks/{id}/spot`), and what you decide about one finding
 //! (`PUT /api/leaks/{id}`): hide its value, mark it not sensitive, or open it again. The store
-//! reads and writes; insights decides and finds the value again to hide it.
+//! reads and writes; insights decides, and finds the value again to show where it is or hide it.
 
 use std::collections::BTreeSet;
 
 use gitprompt_core::spec::SpecSet;
 use gitprompt_core::{Error, Json};
-use gitprompt_insights::derivations::derive;
-use gitprompt_insights::leaks::{LeakDecision, Leaks, allow_keys, board, redactor};
+use gitprompt_insights::derivations::{Derived, derive};
+use gitprompt_insights::leaks::{LeakDecision, Leaks, Spot, allow_keys, board, redactor, spot};
+use gitprompt_store::EventRow;
 use gitprompt_store::filter::PromptFilter;
 use gitprompt_store::leaks::{LeakState, StoredLeak};
 
@@ -23,6 +25,19 @@ impl Service {
         self.run(move |inner| {
             inner.indexed()?;
             inner.leak_board(&filter)
+        })
+        .await
+    }
+
+    /// Where a finding's value is in its turn: the event, the string, the range (`NotFound` when
+    /// the finding is unknown, or its value is no longer where it was found, or is in the answer).
+    pub async fn leak_spot(&self, id: String) -> ApiResult<Spot> {
+        self.run(move |inner| {
+            let (set, indexer) = inner.indexed()?;
+            let leak = inner.leak(&id)?;
+            let (derived, events) = inner.turn(&set, leak.prompt)?;
+            spot(&derived, &events, &id, indexer.private_terms())
+                .ok_or_else(|| Error::NotFound("the value is not in one place of the stored turn".into()).into())
         })
         .await
     }
@@ -45,7 +60,7 @@ impl Service {
 impl Inner {
     fn decide(&self, id: String, state: LeakDecision) -> ApiResult<LeakSaved> {
         let (set, indexer) = self.indexed()?;
-        let leak = self.store.leak(&id)?.ok_or_else(|| Error::NotFound(format!("no finding {id}")))?;
+        let leak = self.leak(&id)?;
         let updated = if state == LeakDecision::Hidden { self.hide(&set, indexer.private_terms(), &leak)? } else { 0 };
         self.store.set_leak_state(&decision(&leak, state, &iso(self.now())))?;
         Ok(LeakSaved { id, state: Some(state), updated })
@@ -56,6 +71,21 @@ impl Inner {
             return Err(Error::NotFound(format!("no decision about finding {id}")).into());
         }
         Ok(LeakSaved { id, state: None, updated: 0 })
+    }
+
+    fn leak(&self, id: &str) -> ApiResult<StoredLeak> {
+        Ok(self.store.leak(id)?.ok_or_else(|| Error::NotFound(format!("no finding {id}")))?)
+    }
+
+    /// A prompt derived with its turn's events, and those events.
+    fn turn(&self, set: &SpecSet, prompt: i64) -> ApiResult<(Derived, Vec<EventRow>)> {
+        let view = self.store.get(prompt)?.ok_or_else(|| Error::NotFound("prompt not found".into()))?;
+        let events = match turn_id(&view) {
+            Some(turn) => self.store.events_for_prompts(&[turn])?,
+            None => Vec::new(),
+        };
+        let derived = derive(&view, &events, set.get(&view.row.source).map(AsRef::as_ref));
+        Ok((derived, events))
     }
 
     /// The possible leaks the filter keeps, with your decisions and the allow-list applied.
@@ -76,12 +106,7 @@ impl Inner {
     /// finding is gone from the index after); `terms` are the private terms it was indexed with.
     /// Rows rewritten.
     fn hide(&self, set: &SpecSet, terms: &[String], leak: &StoredLeak) -> ApiResult<u64> {
-        let view = self.store.get(leak.prompt)?.ok_or_else(|| Error::NotFound("prompt not found".into()))?;
-        let events = match turn_id(&view) {
-            Some(turn) => self.store.events_for_prompts(&[turn])?,
-            None => Vec::new(),
-        };
-        let derived = derive(&view, &events, set.get(&view.row.source).map(AsRef::as_ref));
+        let (derived, events) = self.turn(set, leak.prompt)?;
         let redactor = redactor(&derived, &events, &leak.finding, terms)
             .ok_or_else(|| Error::Conflict("the value is no longer in the stored text".into()))?;
         self.rewrite_turn(leak.prompt, &|json: &Json| redactor.apply(json))

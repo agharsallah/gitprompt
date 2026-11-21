@@ -5,6 +5,7 @@
  */
 import { browserPlatform, download, type BrowserPage } from '#lib/platform/browser.ts';
 import type { Platform, Unsubscribe } from '#lib/platform/types.ts';
+import { isRecord } from '#lib/shared/json.ts';
 
 /** Starts listening to an app event; resolves to the function that stops it. */
 type Listen = (
@@ -17,9 +18,6 @@ export type Shell = {
 	invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown>;
 	listen: Listen;
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-	typeof value === 'object' && value !== null;
 
 // What the shell documents for `core` and `event`; a guard checks the one function each is read for.
 type Core = { invoke: Shell['invoke'] };

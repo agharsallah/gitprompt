@@ -11,6 +11,7 @@
 mod board;
 mod key;
 mod redact;
+mod spot;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -26,6 +27,7 @@ use crate::derivations::Derived;
 pub use board::{Checked, LeakDecision, LeakOut, Leaks, board};
 pub use key::{KINDS_CHECKED, allow_keys, value_key};
 pub use redact::{Redactor, redactor};
+pub use spot::{Spot, spot};
 
 /// Characters of one text scanned at most (a long tool output is read from its start).
 pub const SCAN_CHARS: usize = 256 * 1024;
@@ -108,16 +110,27 @@ pub(crate) fn found<'a>(derived: &'a Derived, events: &'a [EventRow], terms: &[S
     out.extend(prompt.into_iter().map(|f| (Place::Prompt, f)));
     let answer = derived.summary.response.iter().flat_map(strings).flat_map(scan);
     out.extend(answer.map(|f| (Place::Answer, f)));
-    let files =
-        derived.summary.files_read.iter().filter_map(|path| {
-            Some(Found { kind: sensitive_file(path)?, value: file_name(path), mask: Mask::Plain, scope: Scope::Anywhere })
-        });
+    let files = derived.summary.files_read.iter().filter_map(|path| sensitive(path));
     out.extend(files.map(|f| (Place::ToolInput, f)));
-    for (place, key) in [(Place::ToolInput, "tool_input"), (Place::ToolOutput, "tool_response")] {
+    for (place, key) in TOOL_PLACES {
         let tool = events.iter().filter_map(|e| e.raw.get(key)).flat_map(strings).flat_map(scan);
-        out.extend(tool.filter(|f| place != Place::ToolOutput || f.scope == Scope::Anywhere).map(|f| (place, f)));
+        out.extend(tool.filter(|f| counts_in(place, f)).map(|f| (place, f)));
     }
     out
+}
+
+/// The places of a tool event's payload, by key.
+const TOOL_PLACES: [(Place, &str); 2] = [(Place::ToolInput, "tool_input"), (Place::ToolOutput, "tool_response")];
+
+/// Whether a look-alike counts where it was found: what a tool read back counts only for the
+/// kinds that are leaks wherever they are ([`Scope::Anywhere`]).
+fn counts_in(place: Place, found: &Found<'_>) -> bool {
+    place != Place::ToolOutput || found.scope == Scope::Anywhere
+}
+
+/// A sensitive file named by `path` (an `.env`, a key file), found by its name.
+fn sensitive(path: &str) -> Option<Found<'_>> {
+    Some(Found { kind: sensitive_file(path)?, value: file_name(path), mask: Mask::Plain, scope: Scope::Anywhere })
 }
 
 /// Secrets, then personal data, then your own words, in the start of `text`.

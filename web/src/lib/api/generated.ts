@@ -508,6 +508,30 @@ export type LeakSaved = { id: string, state: LeakDecision | null,
  */
 updated: number, };
 
+/**
+ * Where a finding's value is: in the prompt you sent (no `event`), or in one event of the turn.
+ */
+
+export type LeakSpot = { place: LeakPlace, 
+/**
+ * The event's id, as the turn's events carry it; none for the prompt's own text.
+ */
+event?: number, 
+/**
+ * The tool the event is about (its `tool_name`), when it names one.
+ */
+tool?: string, 
+/**
+ * The string that holds the value, as a JSON Pointer into the event's payload
+ * (`/tool_response/stdout`); empty for the prompt's text.
+ */
+pointer: string, 
+/**
+ * Where the value starts and ends in that string, in UTF-16 code units (how JavaScript
+ * indexes a string).
+ */
+start: number, end: number, };
+
 export type Leaks = { 
 /**
  * Not decided yet, newest first.

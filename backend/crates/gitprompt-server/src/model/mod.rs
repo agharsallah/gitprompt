@@ -25,7 +25,7 @@ pub use attention::{Attention, PickUp, PickUpPresence, Recap, Target, WorthActio
 pub use data::{Backup, CompactIn, DataOut, DeleteIn, RemovalOut, ReportOut, SourceEvents};
 pub use export::{BranchQuery, ChartInfo, ExportFile, ExportFormat, ExportKind, ExportQuery};
 pub use find::{FindHit, FindQuery, FindResults, FindTarget};
-pub use leaks::{LeakDecision, LeakIn, LeakOut, LeakPlace, LeakSaved, Leaks, LeaksChecked};
+pub use leaks::{LeakDecision, LeakIn, LeakOut, LeakPlace, LeakSaved, LeakSpot, Leaks, LeaksChecked};
 pub use names::{NameIn, NameOut};
 pub use prompts::{Annotation, Injected, PromptDetail, PromptOut, PromptQuery, Updated};
 pub use security::{Reconnect, Rotation, SecurityOut};

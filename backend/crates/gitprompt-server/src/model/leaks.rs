@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub use gitprompt_insights::leaks::Place as LeakPlace;
-pub use gitprompt_insights::leaks::{Checked as LeaksChecked, LeakDecision, LeakOut, Leaks};
+pub use gitprompt_insights::leaks::{Checked as LeaksChecked, LeakDecision, LeakOut, Leaks, Spot as LeakSpot};
 
 /// Body of `PUT /api/leaks/{id}`: `hidden` replaces the value in the stored text (it cannot be
 /// undone), `not_sensitive` dismisses it wherever the same value appears, `null` opens it again.

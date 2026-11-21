@@ -37,7 +37,7 @@ describe('the possible leaks on the Overview', () => {
 		expect(out).toContain('eyJ…1');
 		expect(out).toContain('in a tool’s output');
 		expect(out).toContain('j…@x.io');
-		expect(out).toContain(`href="${promptHref(7)}"`);
+		expect(out).toContain(`href="${promptHref(7, { leak: 'a' }).replace('&', '&amp;')}"`);
 		expect(out.match(/>Not sensitive</g)).toHaveLength(3);
 		expect(out.match(/>Hide</g)).toHaveLength(3);
 	});

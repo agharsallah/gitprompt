@@ -6,19 +6,31 @@
 	import CodeBlock from '#lib/ui/CodeBlock.svelte';
 	import TextField from '#lib/ui/TextField.svelte';
 
-	/** Every event of the turn, in the order it happened, each with its full payload. */
+	/**
+	 * Every event of the turn, in the order it happened, each with its full payload. `focus` (an
+	 * event id: where a possible leak is) opens that event, marked, and scrolls to it.
+	 */
 	let {
 		events,
 		start,
-		kinds
+		kinds,
+		focus
 	}: {
 		events: Event[];
 		start: string;
 		/** The kind of each tool (`summary.tool_kind_of`). */
 		kinds?: Record<string, string>;
+		focus?: number;
 	} = $props();
 
 	let filter = $state('');
+	let list = $state<HTMLElement>();
+	// A new focus clears the filter, so the event is in the list, then scrolls to it.
+	$effect(() => {
+		if (focus === undefined) return;
+		filter = '';
+		list?.querySelector(`[data-event="${focus}"]`)?.scrollIntoView({ block: 'center' });
+	});
 	const sorted = $derived([...events].sort((a, b) => eventTime(a) - eventTime(b)));
 	const shown = $derived(
 		filter
@@ -66,10 +78,10 @@
 		/>
 		<span class="muted">{shown.length} of {events.length}</span>
 	</div>
-	<ol>
+	<ol bind:this={list}>
 		{#each shown as e (e.id)}
-			<li style:--dot={color(e)}>
-				<details>
+			<li style:--dot={color(e)} data-event={e.id} class:focused={e.id === focus}>
+				<details open={e.id === focus}>
 					<summary>
 						<span class="at num">{offset(e)}</span>
 						<span class="dot" aria-hidden="true"></span>
@@ -128,6 +140,10 @@
 
 	summary:hover {
 		background: var(--color-surface-hover);
+	}
+
+	.focused summary {
+		box-shadow: inset 2px 0 0 var(--color-warning-solid);
 	}
 
 	details[open] summary {
